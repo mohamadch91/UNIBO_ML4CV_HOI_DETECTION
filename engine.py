@@ -2,7 +2,6 @@
 import contextlib
 import io
 import math
-import os
 import time
 
 import numpy as np
@@ -153,7 +152,7 @@ def train(features, split, layers=2, epochs=12, lr=2e-4, batch_size=16, seed=0, 
     rest = [p for p in model.parameters() if p.ndim <= 1]
     optimizer = torch.optim.AdamW([{"params": decay, "weight_decay": 0.05},
                                    {"params": rest, "weight_decay": 0.0}], lr=lr)
-    steps, warmup = epochs * len(loader), len(loader) // 2
+    steps, warmup = epochs * len(loader), max(1, len(loader) // 2)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: min(
         (s + 1) / warmup, 0.5 * (1 + math.cos(math.pi * s / steps))))
     history = []

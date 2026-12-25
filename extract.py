@@ -21,9 +21,9 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision.ops import batched_nms
 from tqdm import tqdm
 
-from data import image_path, load_coco, load_split_ids
+from data import WORK, image_path, load_coco, load_split_ids
 
-CACHE = ROOT / "cache"
+CACHE = WORK / "cache"
 DETECTOR = "PekingU/rtdetr_r101vd"
 ENCODERS = {"clip": "openai/clip-vit-large-patch14-336", "dinov2": "facebook/dinov2-large"}
 SIDE, GRID, DIM = 336, 24, 1024
@@ -130,7 +130,7 @@ def split_records(split):
 
 
 def main(what, split):
-    CACHE.mkdir(exist_ok=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
     records, device = split_records(split), pick_device()
     if what == "detector":
         torch.save(detect(records, device), detection_file(split))

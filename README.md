@@ -1,118 +1,73 @@
-# Machine Learning for Computer Vision Assignment
-University of Bologna, A.Y. 2026–2027.  
-`edoardo.merli2@unibo.it`
+# Human-Object Interaction Detection on V-COCO
 
-🚨 *You can submit this assignment until February 28th 2028. After this date, you must complete the 2027–2028 A.Y. assignment instead.* 🚨
+A two-stage HOI detector. A frozen COCO detector (RT-DETR R101) finds people and objects, a frozen CLIP
+encoder describes the image, and a small transformer trained here decides which actions connect each
+(human, object) pair. The assignment text is in [ASSIGNMENT.md](ASSIGNMENT.md).
 
----
+**Status:** the code has only been run on a sample of 64 images per split, so there are no real results
+yet. The scores now shown in `main.ipynb` come from that sample and mean nothing.
 
-## Introduction
+## Files
 
-Modern object detectors and vision-language models excel at answering *"what is in the image and where is it?"*, yet real-world visual understanding often requires reasoning about **how entities interact**. Detecting a person and a bicycle in the same frame is not enough to tell whether the person is *riding* the bicycle, *carrying* it, or simply *walking* past it.
+| File | Content |
+|---|---|
+| `main.ipynb` | explanations, tables, figures, test results |
+| `data.py` | reads the V-COCO annotations |
+| `extract.py` | runs the frozen detector and image encoders once and stores their outputs |
+| `model.py` | the interaction head (the trained part) and its loss |
+| `engine.py` | candidate pairs, training targets, training loop, inference, evaluation |
+| `experiments.py` | ablation studies and final training |
+| `analysis.py` | error analysis and figures |
+| `eval_vcoco.py` | evaluator provided with the assignment, unchanged |
+| `weights/interaction_head.pt` | final weights, created by step 5 |
 
-This problem is known in the literature as **Human-Object Interaction (HOI) Detection**. Given a scene image, an HOI detector must simultaneously localize all humans, localize the objects they interact with, and classify the semantic interaction (verb) connecting each `(human, object)` pair.
+## Setup (runs locally; tested on an Apple M4 Pro with 24 GB, Python 3.10)
 
-## Goal
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
-Your goal is to implement a model that tackles **HOI Detection** on the **V-COCO** benchmark: given an input image, predict a set of `(human_bbox, object_bbox, action_role, confidence)` detections.
+Download the [V-COCO dataset](https://www.kaggle.com/datasets/edoardomerli/v-coco) and unzip it into
+`data/`, so that `data/images/` and `data/annotations/` exist. The pretrained networks (about 3 GB) are
+downloaded into `.cache/` at first use.
 
-<p id="vcoco" align="center">
-  <img src="vcoco.png" />
-</p>
+## Try it on a sample first
 
-Note that V-COCO includes both **transitive interactions** (e.g. *hold*, *ride*, *eat_obj*, *cut_instr*) and **intransitive actions** without a target object (*walk*, *smile*, *stand*, *run*).
+With `HOI_SAMPLE=64` every command uses 64 images per split and writes to `sample_run/`, so it never
+touches the real outputs.
 
-## Dataset
+```bash
+export HOI_SAMPLE=64
+python extract.py detector trainval
+python extract.py clip trainval
+python experiments.py ablation context_clip 0
+unset HOI_SAMPLE
+```
 
-You will work with **V-COCO (Verbs in COCO)** [1], a subset of MS-COCO 2014 annotated with human–object interactions. The dataset contains **10,346 images** and **16,199 annotated human instances** spanning **80 COCO object categories** and **26 action verbs** (29 semantic roles when distinguishing object vs. instrument roles, such as `cut_obj` and `cut_instr`).
+## Full run
 
-| Split | # Images | Usage |
-| :--- | :---: | :--- |
-| **Train** | 2,533 | Model training |
-| **Val** | 2,867 | Validation & ablation studies *(may be used for final training only after selecting your final design)* |
-| **Test** | 4,946 | Final evaluation only (never use for training or model selection) |
-| **Total** | **10,346** | |
+Run the steps in this order. Check first that sample mode is off: `echo $HOI_SAMPLE` must print nothing.
+The times are for the M4 Pro. Those marked * are estimates.
 
-The pre-packaged dataset (containing only the 10,346 required MS-COCO images and the V-COCO annotation files) is available at **[this link](https://www.kaggle.com/datasets/edoardomerli/v-coco)**.
+| Step | Command | Time |
+|---|---|---|
+| 1. Detect people and objects | `python extract.py detector trainval` | 9 min |
+| 2. CLIP features | `python extract.py clip trainval` | 7 min |
+| 3. DINOv2 features (ablation 2) | `python extract.py dinov2 trainval` | 8 min* |
+| 4. Ablations, 3 variants x 3 seeds | `python experiments.py ablation` | 2 to 3 h* |
+| 5. Final training on train + val | `python experiments.py final` | 20 to 40 min* |
+| 6. Notebook | set `SAMPLE = 0` in `main.ipynb`, then run all cells | 20 min* |
 
-## Rules
+* Step 4 can be stopped and started again: finished runs are skipped. To repeat a run, for example after
+  changing the code, delete its file in `results/`.
+* Before step 5, look at the validation results and set `CHOSEN` in `experiments.py`.
+* Step 6 also extracts the test features. The files in `cache/` need about 18 GB in total.
+* On a Mac, start a long command with `caffeinate -i` so that the computer does not go to sleep.
 
-You are allowed to use any approach of your choice, either existing, re-adapted or even invented by you. From an implementation standpoint, you can:
+## Reproduce the inference only
 
-* Use off-the-shelf pre-implemented PyTorch models.
-* Use pre-trained weights.
-* Use **portions** of existing code found in public repositories. If so, cite the source you took the code from.
-* Use existing libraries for computing metrics, visualizations or other utilities.
-
-**Important constraints:**
-* **Teams are not allowed:** the assignment must be done individually.
-* **No end-to-end pretrained HOI checkpoints:** You may use pretrained *object detectors* (trained on COCO detection) and *vision-language encoders* (e.g. CLIP), but you **must not** load weights already trained on HOI datasets (V-COCO or HICO-DET). The interaction-reasoning component must be trained by you.
-* **Pretrained object detectors & COCO-2017 overlap:** You are allowed to use standard off-the-shelf object detectors pretrained on MS-COCO 2017 (e.g. `torchvision` Faster R-CNN, HuggingFace DETR, YOLO), following standard practice in the V-COCO literature. Note that MS-COCO `train2017` partially overlaps with MS-COCO `val2014` (from which V-COCO `test` is drawn): while these weights have never seen HOI interaction labels, you should briefly acknowledge this overlap in your report—and you must **never** fine-tune any part of your pipeline (detector or interaction head) on V-COCO `test` images.
-
----
-
-## Submission
-
-### What to submit
-
-You must submit the following files:
-
-1. A notebook called **`main.ipynb`**. You can either put all code inside the notebook or organize it into Python scripts imported by the notebook, using the notebook for execution, visualizations and discussion.
-   * The notebook must be runnable: disable training and load saved weights to run inference and evaluation.
-   * The **first cell** must contain your **student ID, full name, institutional email, and AI usage disclosure**.
-2. The saved weights of your model(s) (`.pt` / `.pth`).
-3. A **`README.md`** describing your project structure and exact instructions to reproduce inference (specify whether to run locally, on Colab or on Kaggle).
-4. If running locally, a `requirements.txt` listing all required packages.
-5. Any additional helper scripts needed to run `main.ipynb`.
-
-If you use Kaggle, you may upload your weights as a public Kaggle Dataset and attach it to your notebook, as shown in the hands-on sessions.
-
-### How to submit
-
-Submit your files through the dedicated assignment submission form on **Virtuale**. Virtuale enforces a maximum of **20 files** and **20 MB per file**. If any file (such as model weights) exceeds 20 MB, upload it to your institutional **OneDrive** and include a public download link in your `README.md`.
-
-### When to submit
-
-Submit the assignment **before** emailing Prof. Salti to schedule your oral exam, and **put me in CC** so I can ensure your assignment is graded in time. The assignment can only be submitted once per academic year.
-
----
-
-## Evaluation
-
-Your work will be evaluated along four equally important axes:
-
-1. **Qualitative results:** Visual examples on the V-COCO **test set** showing detected `(human, object, verb)` triplets with confidence scores, including both **success cases** and **failure cases** (e.g. crowded scenes, missed pairings, verb confusion) with brief commentary.
-2. **Quantitative results (metrics):** Official V-COCO **Role Average Precision** under both standard scenarios:
-   * **AP (Scenario 1):** Stricter protocol—when an action has a missing/occluded target object, the model must explicitly predict an empty object box.
-   * **AP (Scenario 2):** Relaxed protocol—missing/occluded target objects are ignored during matching.
-   * *Note:* A predicted `(human, object, verb)` triplet is a true positive if **both** the human box and object box have $\text{IoU} \ge 0.5$ with ground truth and the verb role matches.
-   * Consult the reference papers below (e.g. Table 4 of [4]) for realistic performance ranges across two-stage, one-stage, and CLIP-based models.
-   * **Important:** To guarantee uniform evaluation across all submissions, you **must** evaluate your predictions using the provided **`eval_vcoco.py`** script (built on the official `VCOCOeval` script [1]).
-3. **Experimental procedure:** Do not present only a single final model. Conduct **1–2 meaningful ablation studies** that empirically verify your design choices.
-   * *Valid variations:* architecture modification, change of pretrained model backbone, change of loss function, comparing a two-stage pipeline against a one-stage model.
-   * *Not valid as a standalone variation:* simple hyperparameter tuning (learning rate, batch size, number of epochs).
-   * Every reported table or plot must be critically interpreted and guide your subsequent choices.
-4. **Clarity of exposition and code readability:** `main.ipynb` must intertwine clear markdown explanations with well-structured code. Do not reference hidden code without explaining it, and do not leave unexplained non-trivial code blocks. Clean tables, per-verb AP breakdowns and diagnostic plots are always welcomed.
-
-Keep in mind that this is **not a leaderboard challenge**: points 3 and 4 carry as much weight as points 1 and 2. The assignment is graded out of **10 points**, summed with the oral exam (**22 points**) for a maximum of 32 (30 cum laude).
-
->[!WARNING]
-> **Warning:** Points 1 and 2 are graded exclusively on the outputs displayed inside your submitted `main.ipynb`. No additional code will be written during grading to extract metrics or plot predictions, so make sure that all quantitative tables and qualitative visualizations are clearly rendered in the notebook.
-
----
-
-## References
-
-A non-exhaustive list of papers on V-COCO to guide your design and benchmark expectations:
-
-1. **Gupta & Malik**, *"Visual Semantic Role Labeling"*, arXiv:1505.04474, 2015.
-2. **Tamura et al.**, *"QPIC: Query-Based Pairwise Human-Object Interaction Detection with Image-Wide Contextual Information"*, CVPR 2021.
-3. **Zhang et al.**, *"Efficient Two-Stage Detection of Human-Object Interactions with a Novel Unary-Pairwise Transformer" (UPT)*, CVPR 2022.
-4. **Ning et al.**, *"HOICLIP: Efficient Knowledge Transfer for HOI Detection with Vision-Language Models"*, CVPR 2023.
-
----
-
-## FAQ
-
-**Q: Can I clone a GitHub repository and submit that code?**  
-A: Your pipeline should be built and understood by you. You may integrate specific architectural modules from public repositories (with clear citation), but cloning an entire HOI repository will heavily penalize your grade.
+With `weights/interaction_head.pt` in place, open `main.ipynb`, keep `TRAIN = False`, set `SAMPLE = 0` and
+run all cells. Missing features are extracted automatically. The ablation tables also need the files in
+`results/`.

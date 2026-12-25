@@ -1,5 +1,10 @@
-"""V-COCO loading: ground truth per image and the action/role vocabulary."""
+"""V-COCO loading: ground truth per image and the action/role vocabulary.
+
+Sample mode: with the environment variable HOI_SAMPLE=64, every split is cut to 64 random images and
+all outputs go to sample_run/. It checks that the code runs; its scores mean nothing.
+"""
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,17 +14,36 @@ ROOT = Path(__file__).resolve().parent
 IMAGES = ROOT / "data/images"
 ANN = ROOT / "data/annotations"
 COCO_JSON = ANN / "instances_vcoco_all_2014.json"
+SAMPLE = int(os.environ.get("HOI_SAMPLE", 0))   # images per split, 0 = the whole dataset
+WORK = ROOT / "sample_run" if SAMPLE else ROOT  # where cache/, results/ and weights/ are written
 PERSON = 0  # index of "person" among the 80 contiguous COCO classes
+
+
+def load_split_ids(split):
+    """Image ids of train, val, trainval or test."""
+    if SAMPLE and split == "trainval":
+        return np.concatenate([load_split_ids("train"), load_split_ids("val")])
+    ids = np.loadtxt(ANN / f"splits/vcoco_{split}.ids", dtype=np.int64)
+    return np.random.default_rng(0).permutation(ids)[:SAMPLE] if SAMPLE else ids
 
 
 def split_files(split):
     """(V-COCO annotation file, COCO annotation file, image-id file): the arguments of VCOCOeval."""
-    return (str(ANN / f"vcoco/vcoco_{split}.json"), str(COCO_JSON),
-            str(ANN / f"splits/vcoco_{split}.ids"))
-
-
-def load_split_ids(split):
-    return np.loadtxt(ANN / f"splits/vcoco_{split}.ids", dtype=np.int64)
+    annotations, id_file = ANN / f"vcoco/vcoco_{split}.json", ANN / f"splits/vcoco_{split}.ids"
+    if SAMPLE:  # the evaluator needs files that list exactly the sampled images
+        ids, verbs = load_split_ids(split), json.loads(annotations.read_text())
+        for verb in verbs:
+            keep = np.isin(verb["image_id"], ids)
+            roles = np.array(verb["role_object_id"]).reshape(len(verb["role_name"]), -1)
+            verb["role_object_id"] = roles[:, keep].flatten().tolist()
+            for key in ("image_id", "ann_id", "label"):
+                verb[key] = np.array(verb[key])[keep].tolist()
+        folder = WORK / "annotations"
+        folder.mkdir(parents=True, exist_ok=True)
+        annotations, id_file = folder / f"vcoco_{split}.json", folder / f"vcoco_{split}.ids"
+        annotations.write_text(json.dumps(verbs))
+        np.savetxt(id_file, ids, fmt="%d")
+    return str(annotations), str(COCO_JSON), str(id_file)
 
 
 def load_coco():
