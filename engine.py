@@ -15,7 +15,7 @@ from eval_vcoco import VCOCOeval
 from extract import detection_file, feature_file, pick_device, split_records
 from model import NO_OBJECT, InteractionHead, focal_loss
 
-MAX_HUMANS, MAX_OBJECTS, BOX_SCORE = 12, 15, 0.2
+MAX_HUMANS, MAX_OBJECTS, BOX_SCORE = 15, 25, 0.1
 
 
 def select_candidates(det, truth=None, jitter=0.0):
